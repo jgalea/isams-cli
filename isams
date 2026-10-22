@@ -931,7 +931,8 @@ def cmd_docs(args):
         q = urllib.parse.quote(args.search)
         data = api(f"portals/documents/search?searchTerm={q}").get("documents", [])
     elif args.folder is not None:
-        data = api(f"portals/documents/folders/{args.folder}/documents").get("documents", [])
+        data = [d for f in api(f"portals/documents/folders/{args.folder}/documents").get("folders", [])
+                for d in f.get("documents", [])]
     else:
         data = api("portals/documents/latest").get("documents", [])
 
@@ -940,7 +941,8 @@ def cmd_docs(args):
             print("No documents.")
         for d in docs:
             size = int(d.get("fileSize") or 0) // 1024
-            meta = d.get("fileType") + (f", {size} KB" if size else "")
+            ftype = d.get("fileType") or os.path.splitext(d.get("documentName") or "")[1].lstrip(".")
+            meta = ftype + (f", {size} KB" if size else "")
             print(f"{d.get('documentId'):>7}  {(d.get('submitDateTime') or '')[:10]}  "
                   f"{clean(d.get('displayName'))}  ({meta})")
     out(args, data, render)

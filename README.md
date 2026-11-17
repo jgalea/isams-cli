@@ -65,6 +65,8 @@ isams docs                        latest documents (-s search, -f folder id)
 isams folders                     the document folder tree
 isams download <id> [--dir DIR]   save a document
 isams forms                       electronic forms: pending, available, submitted
+isams forms <id>                  a form's fields and their options
+isams forms <id> [child] --set FIELD=VALUE --submit   fill in and send a form
 isams invoices                    invoices on the portal
 isams raw <path>                  GET any API path, e.g. portals/schools/terms
 ```
@@ -74,5 +76,7 @@ isams raw <path>                  GET any API path, e.g. portals/schools/terms
 Which sections return data depends on what your school has switched on in the portal.
 
 `activities` works for schools that run clubs in SOCS and link it from the iSAMS parent portal. SOCS signs you in through the same iSAMS account, so there's no second login. The SOCS school number is read from the portal; set `ISAMS_SOCS_ID` if it can't be found. SOCS doesn't hold club descriptions, only names, staff and dates.
+
+`forms <id> --submit` sends a form the way the portal does. Name a field by its id or part of its name, and pick an option by its number or part of its text: `--set 512=1`. A form that asks for a child is filled in once per child, or only for the one you name. `--dry-run` prints what would be sent, and after a real submit the CLI reads your submitted forms back to confirm the new response is on file.
 
 `conferences` works for schools that book parent-teacher meetings in SchoolCloud and link it from the portal ("Parent Meeting Bookings"). It signs in with the same iSAMS account, shows each teacher's free slots in your local time, leaves out times that clash with meetings you've already booked, and after `--book` reads your appointments back to confirm the booking is there. Set `ISAMS_SCHOOLCLOUD` if the SchoolCloud name can't be found in the portal.

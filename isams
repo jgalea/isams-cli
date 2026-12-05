@@ -33,6 +33,7 @@ CLIENT_ID = "iSAMS.Portal.Cloud.Parents"
 SCOPE = "offline_access openid iSAMS.CloudPortals.Api"
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36"
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+HOSTING_DOMAINS = ("isams.cloud", "isamshosting.cloud")
 
 
 def today():
@@ -101,13 +102,35 @@ def credentials():
 
 
 def school_host(value):
-    """Accept 'myschool', 'myschool.isams.cloud' or a pasted portal URL."""
+    """Accept 'myschool', 'myschool.isams.cloud', 'myschool.parents.isamshosting.cloud' or a pasted portal URL.
+
+    Returns (school, domain); domain is None when the address didn't name one —
+    login then detects which hosting domain the school lives on.
+    """
     value = value.strip().lower()
     value = re.sub(r"^https?://", "", value).split("/")[0]
-    value = value.replace(".parents.isams.cloud", "").replace(".isams.cloud", "")
-    if not re.fullmatch(r"[a-z0-9-]+", value):
-        sys.exit(f"'{value}' does not look like an iSAMS school name.")
-    return value
+    alt = "|".join(re.escape(d) for d in HOSTING_DOMAINS)
+    m = re.fullmatch(rf"([a-z0-9-]+)(\.(?:parents\.)?({alt}))?", value)
+    if not m or not m.group(1):
+        sys.exit(f"'{value}' does not look like an iSAMS school address. "
+                 f"Use SCHOOL.isams.cloud, SCHOOL.parents.isams.cloud / SCHOOL.parents.isamshosting.cloud, or just SCHOOL.")
+    return m.group(1), m.group(3) or None
+
+
+def detect_domain(school):
+    """Find which hosting domain a bare school name lives on, via its OIDC discovery endpoint."""
+    tried = []
+    for domain in HOSTING_DOMAINS:
+        url = f"https://{school}.{domain}/auth/.well-known/openid-configuration"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=15) as r:
+                if r.status == 200 and b"issuer" in r.read(512):
+                    return domain
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError):
+            pass
+        tried.append(domain)
+    sys.exit(f"Could not find '{school}' on any known iSAMS hosting domain (tried: {', '.join(tried)}). "
+             f"Check the spelling, or pass the school's full portal address.")
 
 
 def ask_school():
@@ -155,10 +178,10 @@ def save_jar(jar):
     os.chmod(COOKIES, 0o600)
 
 
-def pkce_login(school):
+def pkce_login(school, domain="isams.cloud"):
     """Walk the portal's sign-in: authorize, post the login form, swap the code."""
-    auth = f"https://{school}.isams.cloud/auth"
-    redirect_uri = f"https://{school}.parents.isams.cloud/callback"
+    auth = f"https://{school}.{domain}/auth"
+    redirect_uri = f"https://{school}.parents.{domain}/callback"
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(
         hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -181,7 +204,7 @@ def pkce_login(school):
     try:
         r = browser.open(f"{auth}/connect/authorize?{query}", timeout=45)
     except urllib.error.HTTPError as e:
-        sys.exit(f"Could not reach {school}.isams.cloud (HTTP {e.code}). Check the school name.")
+        sys.exit(f"Could not reach {school}.{domain} (HTTP {e.code}). Check the school name.")
     try:
         submit_login(browser, r.read().decode(), r.url).read()
     except _Callback as cb:
@@ -190,7 +213,7 @@ def pkce_login(school):
             sys.exit("The portal did not hand back a sign-in code.")
         save_jar(jar)
         return token_request(school, {"grant_type": "authorization_code", "code": code[0],
-                                      "redirect_uri": redirect_uri, "code_verifier": verifier})
+                                      "redirect_uri": redirect_uri, "code_verifier": verifier}, domain)
     sys.exit("Sign-in failed. Check the username and password, or whether the "
              "portal is asking for something extra (a password reset, a second factor).")
 
@@ -201,9 +224,9 @@ class _Callback(Exception):
         self.url = url
 
 
-def token_request(school, fields):
+def token_request(school, fields, domain="isams.cloud"):
     fields = {**fields, "client_id": CLIENT_ID}
-    req = urllib.request.Request(f"https://{school}.isams.cloud/auth/connect/token",
+    req = urllib.request.Request(f"https://{school}.{domain}/auth/connect/token",
                                  urllib.parse.urlencode(fields).encode(),
                                  headers={"User-Agent": UA})
     try:
@@ -223,16 +246,24 @@ def save(sess):
     return sess
 
 
-def store_tokens(school, tokens, extra=None):
-    return save({**(extra or {}), "school": school,
+def store_tokens(school, tokens, domain="isams.cloud", extra=None):
+    return save({**(extra or {}), "school": school, "domain": domain,
                  "access_token": tokens["access_token"],
                  "refresh_token": tokens.get("refresh_token"),
                  "expires_at": int(time.time()) + int(tokens.get("expires_in", 3600)) - 60})
 
 
-def sign_in(school=None):
-    school = school or (read_json(SESSION) or {}).get("school") or ask_school()
-    sess = store_tokens(school, pkce_login(school))
+def sign_in(target=None):
+    saved = read_json(SESSION) or {}
+    if target:
+        school, domain = target
+    else:
+        school, domain = saved.get("school"), saved.get("domain", "isams.cloud")
+        if not school:
+            school, domain = ask_school()
+    if not domain:
+        domain = detect_domain(school)
+    sess = store_tokens(school, pkce_login(school, domain), domain)
     profile = api("portals/account/profile")
     sess["name"] = f"{profile.get('forename', '')} {profile.get('surname', '')}".strip()
     sess["email"] = profile.get("email")
@@ -244,20 +275,23 @@ def session():
     global _SESSION
     if _SESSION is None:
         _SESSION = read_json(SESSION)
+        if _SESSION:
+            _SESSION.setdefault("domain", "isams.cloud")
         if not _SESSION or not _SESSION.get("school"):
             return sign_in()
     if time.time() < _SESSION.get("expires_at", 0):
         return _SESSION
+    domain = _SESSION["domain"]
     if _SESSION.get("refresh_token"):
         try:
             # Refresh tokens rotate: the old one is dead as soon as this returns.
             tokens = token_request(_SESSION["school"], {"grant_type": "refresh_token",
-                                                        "refresh_token": _SESSION["refresh_token"]})
-            return store_tokens(_SESSION["school"], tokens,
+                                                        "refresh_token": _SESSION["refresh_token"]}, domain)
+            return store_tokens(_SESSION["school"], tokens, domain,
                                 {k: _SESSION.get(k) for k in ("name", "email")})
         except ApiError:
             pass
-    return sign_in(_SESSION["school"])
+    return sign_in((_SESSION["school"], domain))
 
 
 def request(url, token, raw=False, body=None):
@@ -287,7 +321,7 @@ def request(url, token, raw=False, body=None):
 def api(path, raw=False, body=None):
     sess = session()
     path = urllib.parse.quote(path.lstrip("/"), safe="/?=&$',:%@+")
-    url = f"https://{sess['school']}.isams.cloud/api/{path}"
+    url = f"https://{sess['school']}.{sess.get('domain', 'isams.cloud')}/api/{path}"
     try:
         return request(url, sess["access_token"], raw, body)
     except ApiError as e:
@@ -407,7 +441,7 @@ def socs_school():
     sess = session()
     if not sess.get("socs_id"):
         req = urllib.request.Request(
-            f"https://{sess['school']}.parents.isams.cloud/api/layout?guest=false",
+            f"https://{sess['school']}.parents.{sess.get('domain', 'isams.cloud')}/api/layout?guest=false",
             headers={"Authorization": f"Bearer {sess['access_token']}", "User-Agent": UA})
         with OPENER.open(req, timeout=45) as r:
             m = re.search(r"socscms\.com/(\d+)", r.read().decode("utf8", "replace"))
@@ -561,7 +595,7 @@ def schoolcloud_host():
     sess = session()
     if not sess.get("schoolcloud"):
         req = urllib.request.Request(
-            f"https://{sess['school']}.parents.isams.cloud/api/layout?guest=false",
+            f"https://{sess['school']}.parents.{sess.get('domain', 'isams.cloud')}/api/layout?guest=false",
             headers={"Authorization": f"Bearer {sess['access_token']}", "User-Agent": UA})
         with OPENER.open(req, timeout=45) as r:
             m = re.search(r"https://([a-z0-9-]+)\.schoolcloud\.co\.uk", r.read().decode("utf8", "replace"))
@@ -736,11 +770,11 @@ def cmd_logout(args):
 
 def cmd_whoami(args):
     sess = session()
-    info = {"school": sess["school"], "name": sess.get("name"), "email": sess.get("email"),
+    info = {"school": sess["school"], "domain": sess.get("domain", "isams.cloud"), "name": sess.get("name"), "email": sess.get("email"),
             "children": [f"{k.get('fullName')} ({k.get('formGroup')})" for k in kids()]}
 
     def render(d):
-        print(f"{d['name']} <{d['email']}> at {d['school']}.isams.cloud")
+        print(f"{d['name']} <{d['email']}> at {d['school']}.{d.get('domain', 'isams.cloud')}")
         for c in d["children"]:
             print(f"  {clean(c)}")
     out(args, info, render)
@@ -1116,7 +1150,7 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("login", help="sign in and remember the session", parents=[common])
-    s.add_argument("--school", help="the SCHOOL in SCHOOL.parents.isams.cloud")
+    s.add_argument("--school", help="the SCHOOL in SCHOOL.parents.isams.cloud, or a full portal address")
     s.set_defaults(fn=cmd_login)
     sub.add_parser("logout", help="delete the saved session", parents=[common]).set_defaults(fn=cmd_logout)
     sub.add_parser("whoami", help="who is signed in, and the children", parents=[common]).set_defaults(fn=cmd_whoami)

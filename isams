@@ -139,7 +139,7 @@ def ask_school():
         return school_host(env)
     if not sys.stdin.isatty():
         sys.exit("Set ISAMS_SCHOOL or run 'isams login' in a terminal first.")
-    print("Your portal address looks like https://SCHOOL.parents.isams.cloud")
+    print("Your portal address looks like https://SCHOOL.parents.isams.cloud or https://SCHOOL.parents.isamshosting.cloud")
     return school_host(input("School (the SCHOOL part, or paste the address): "))
 
 

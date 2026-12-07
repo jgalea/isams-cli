@@ -44,7 +44,7 @@ Set-Content "$HOME\bin\isams.cmd" '@py "%USERPROFILE%\bin\isams.py" %*'
 
 Open one more new PowerShell window so it picks up the PATH change, then run `isams login`. The Windows steps haven't been tested on a real Windows machine yet; if something breaks, open an issue.
 
-`login` asks for the school (the `SCHOOL` in `SCHOOL.parents.isams.cloud`) and your portal username and password. The password goes only to the school's iSAMS sign-in page. What's saved, in `~/.config/isams/` (mode 600), is the refresh token and the sign-in cookies, so you aren't asked again until the school ends the session.
+`login` asks for the school (the `SCHOOL` in `SCHOOL.parents.isams.cloud`, or paste the whole portal address if your school is on `isamshosting.cloud`) and your portal username and password. The password goes only to the school's iSAMS sign-in page. What's saved, in `~/.config/isams/` (mode 600), is the refresh token and the sign-in cookies, so you aren't asked again until the school ends the session.
 
 To sign in without prompts, set `ISAMS_SCHOOL` and point `ISAMS_OP_ITEM` at a 1Password item with `username` and `password` fields, e.g. `op://Private/iSAMS`.
 

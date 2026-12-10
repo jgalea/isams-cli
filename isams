@@ -917,7 +917,11 @@ def cmd_homework(args):
 def cmd_reports(args):
     def fetch(kid):
         sid = kid["schoolId"]
-        return {"reports": api(f"portals/students/{sid}/schoolreports/reports?$orderby=PublishedOn desc").get("reports", []),
+        reports = api(f"portals/students/{sid}/schoolreports/reports?$orderby=PublishedOn desc").get("reports", [])
+        if args.download:
+            for r in reports:
+                r["file"] = download_report(kid, r, args.dir)
+        return {"reports": reports,
                 "assessments": api(f"portals/students/{sid}/schoolreports/assessments?$orderby=PublishedOn desc").get("assessments", [])}
 
     def render(kid, d):
@@ -926,8 +930,26 @@ def cmd_reports(args):
         for kind in ("reports", "assessments"):
             for r in d[kind]:
                 print(f"  {kind[:-1]:<10} {(r.get('publishedOn') or '')[:10]}  "
-                      f"{clean(r.get('name') or r.get('title'))}  id {r.get('id')}")
+                      f"{clean(r.get('reportName') or r.get('name') or r.get('title'))}  id {r.get('id')}")
+                if r.get("file"):
+                    print(f"             saved {r['file']}")
     per_kid(args, fetch, render)
+
+
+def download_report(kid, report, directory):
+    """The portal serves report PDFs from a path built from md5 hashes of the ids."""
+    md5 = lambda s: hashlib.md5(s.encode()).hexdigest()
+    rid = str(report["id"])
+    filepath = f"/files/schoolreports/publishing/parents/{md5(rid)}/{md5(kid['schoolId'] + rid)}.pdf"
+    body, _ = api(f"portals/file/download?filepath={filepath}", raw=True)
+    if not body.startswith(b"%PDF"):
+        raise SystemExit(f"Report {rid} for {first_name(kid)} didn't come back as a PDF.")
+    title = " ".join(clean(report.get("reportName") or f"report {rid}").split())
+    name = re.sub(r'[\x00-\x1f/\\<>:"|?*]', "_", f"{first_name(kid)} - {title}.pdf")
+    path = os.path.join(os.path.expanduser(directory), name)
+    with open(path, "wb") as f:
+        f.write(body)
+    return path
 
 
 def cmd_docs(args):
@@ -1147,6 +1169,8 @@ def main():
     s.set_defaults(fn=cmd_homework)
 
     s = sub.add_parser("reports", help="published reports and assessments", parents=[common, kid])
+    s.add_argument("--download", action="store_true", help="save each report as a PDF")
+    s.add_argument("--dir", default=".", help="where to save them (default here)")
     s.set_defaults(fn=cmd_reports)
 
     s = sub.add_parser("docs", help="latest documents, a folder, or a search", parents=[common])

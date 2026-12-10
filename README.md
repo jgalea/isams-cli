@@ -61,6 +61,7 @@ isams attendance [child]          this term's absences and lates
 isams teachers [child]            subjects, teachers and their emails
 isams homework [child]            homework (--status outstanding|submitted|completed)
 isams reports [child]             published reports and assessments
+isams reports [child] --download  save each report as a PDF (--dir DIR)
 isams docs                        latest documents (-s search, -f folder id)
 isams folders                     the document folder tree
 isams download <id> [--dir DIR]   save a document
